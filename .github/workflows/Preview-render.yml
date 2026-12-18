@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       packs_dir:
-        description: Folder in repo containing pack-*.zip files
+        description: Folder in repo containing pack-*.zip files (use . for repo root)
         required: true
         default: packs
 
@@ -43,20 +43,28 @@ jobs:
           set -euo pipefail
           rm -rf .build_stage
           mkdir -p .build_stage
-          if [ ! -d "${{ inputs.packs_dir }}" ]; then
-            echo "ERROR: '${{ inputs.packs_dir }}' folder not found in repo root!"
-            exit 1
+
+          SEARCH_DIR="${{ inputs.packs_dir }}"
+          if [ ! -d "$SEARCH_DIR" ]; then
+            echo "Folder '$SEARCH_DIR' not found, checking repo root '.'..."
+            SEARCH_DIR="."
           fi
-          mapfile -t ZIPS < <(find "${{ inputs.packs_dir }}" -maxdepth 1 -type f -name 'pack-*.zip' | sort -V)
+
+          mapfile -t ZIPS < <(find "$SEARCH_DIR" -maxdepth 1 -type f -name 'pack-*.zip' | sort -V)
           if [ "${#ZIPS[@]}" -eq 0 ]; then
-            echo "ERROR: No pack-*.zip files found inside ${{ inputs.packs_dir }}"
+            echo "ERROR: No pack-*.zip files found in '$SEARCH_DIR'!"
+            ls -la
             exit 1
           fi
+
           for z in "${ZIPS[@]}"; do
             echo "Extracting: $z"
             unzip -qo "$z" -d .build_stage
           done
+
           rsync -a .build_stage/ ./
+          echo "--- Key extracted files ---"
+          ls -la scripts/ src/engine/creatures/ projects/abhi-fantasy/
 
       - name: Install npm dependencies
         run: |
@@ -70,25 +78,36 @@ jobs:
         run: npx tsc -p tsconfig.json --noEmit
 
       - name: Generate storyboard preview
+        shell: bash
         run: |
           set -euo pipefail
-          mkdir -p out
-          if [ -f "scripts/storyboard.ts" ]; then
-            npx tsx scripts/storyboard.ts "projects/abhi-fantasy" "out/storyboard.json"
-          fi
-          if [ -f "scripts/pick_frames.py" ] && [ -f "out/storyboard.json" ]; then
+          mkdir -p out out/frames
+
+          npx tsx scripts/storyboard.ts "projects/abhi-fantasy" "out/storyboard.json"
+          echo "--- storyboard.json created ---"
+          ls -lh out/storyboard.json
+
+          if [ -f "scripts/pick_frames.py" ]; then
             python3 scripts/pick_frames.py "out/storyboard.json" "out/frames"
+          else
+            echo "WARNING: scripts/pick_frames.py not found"
           fi
-          if [ -f "scripts/board_sheet.py" ] && [ -d "out/frames" ]; then
+
+          if [ -f "scripts/board_sheet.py" ] && [ "$(ls -A out/frames 2>/dev/null)" ]; then
             python3 scripts/board_sheet.py "out/frames" "out/mythics_preview_storyboard.jpg"
+          else
+            echo "NOTE: Skipping board_sheet.py (no frames generated yet)"
           fi
+
+          echo "--- Final out/ contents ---"
+          find out -maxdepth 3 -ls
 
       - name: Upload preview artifacts
         uses: actions/upload-artifact@v4
         with:
           name: mythic-creatures-preview
-          path: |
-            out/*_storyboard.jpg
-            out/frames/
-          if-no-files-found: ignore
+          path: out/
+          if-no-files-found: error
           
+
+
