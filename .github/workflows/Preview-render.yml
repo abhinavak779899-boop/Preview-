@@ -84,6 +84,10 @@ jobs:
           mkdir -p out out/frames
 
           npx tsx scripts/storyboard.ts "projects/abhi-fantasy" "out/storyboard.json"
+          if [ ! -f "out/storyboard.json" ] && [ -f "projects/abhi-fantasy/storyboard.json" ]; then
+            cp "projects/abhi-fantasy/storyboard.json" "out/storyboard.json"
+          fi
+
           echo "--- storyboard.json created ---"
           ls -lh out/storyboard.json
 
@@ -106,8 +110,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mythic-creatures-preview
-          path: out/
+          path: |
+            out/
+            projects/abhi-fantasy/storyboard.json
           if-no-files-found: error
           
-
-
