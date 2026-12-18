@@ -1,0 +1,94 @@
+name: Preview Mythical Creatures
+
+on:
+  workflow_dispatch:
+    inputs:
+      packs_dir:
+        description: Folder in repo containing pack-*.zip files
+        required: true
+        default: packs
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: mythic-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node & Python
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install system tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg unzip rsync
+
+      - name: Extract modular packs
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf .build_stage
+          mkdir -p .build_stage
+          if [ ! -d "${{ inputs.packs_dir }}" ]; then
+            echo "ERROR: '${{ inputs.packs_dir }}' folder not found in repo root!"
+            exit 1
+          fi
+          mapfile -t ZIPS < <(find "${{ inputs.packs_dir }}" -maxdepth 1 -type f -name 'pack-*.zip' | sort -V)
+          if [ "${#ZIPS[@]}" -eq 0 ]; then
+            echo "ERROR: No pack-*.zip files found inside ${{ inputs.packs_dir }}"
+            exit 1
+          fi
+          for z in "${ZIPS[@]}"; do
+            echo "Extracting: $z"
+            unzip -qo "$z" -d .build_stage
+          done
+          rsync -a .build_stage/ ./
+
+      - name: Install npm dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Typecheck creatures & engine
+        run: npx tsc -p tsconfig.json --noEmit
+
+      - name: Generate storyboard preview
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          if [ -f "scripts/storyboard.ts" ]; then
+            npx tsx scripts/storyboard.ts "projects/abhi-fantasy" "out/storyboard.json"
+          fi
+          if [ -f "scripts/pick_frames.py" ] && [ -f "out/storyboard.json" ]; then
+            python3 scripts/pick_frames.py "out/storyboard.json" "out/frames"
+          fi
+          if [ -f "scripts/board_sheet.py" ] && [ -d "out/frames" ]; then
+            python3 scripts/board_sheet.py "out/frames" "out/mythics_preview_storyboard.jpg"
+          fi
+
+      - name: Upload preview artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mythic-creatures-preview
+          path: |
+            out/*_storyboard.jpg
+            out/frames/
+          if-no-files-found: ignore
+          
